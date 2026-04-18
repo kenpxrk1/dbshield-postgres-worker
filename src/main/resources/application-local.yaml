@@ -1,0 +1,11 @@
+server:
+  port: 8088
+
+spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+
+integration:
+  internal:
+    dbshield:
+      configuration-service-url: http://localhost:8081
