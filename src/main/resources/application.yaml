@@ -27,10 +27,28 @@ spring:
       properties:
         spring.json.trusted.packages: "*"
         spring.json.use.type.headers: false
-        spring.json.value.default.type: db.shield.postgres.worker.dto.BackupRequestedEvent
+        spring.json.value.default.type: db.shield.postgres.worker.dto.integration.event.BackupRequestedEvent
         spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
 
     listener:
       ack-mode: record
       concurrency: 6
       no-poll-threshold: 300000
+
+backup:
+  dir: /tmp/dbshield/backups
+  storage:
+    bucket: ${MINIO_BUCKET:backups}
+    endpoint: ${MINIO_ENDPOINT:http://minio:9000}
+    access-key: ${MINIO_ROOT_USER:dbshield}
+    secret-key: ${MINIO_ROOT_PASSWORD:dbshield123}
+    max-attempts: ${MINIO_MAX_ATTEMPTS:20}
+    retry-delay-ms: ${MINIO_RETRY_DELAY_MS:2000}
+    connect-timeout-ms: ${MINIO_CONNECT_TIMEOUT_MS:5000}
+    write-timeout-ms: ${MINIO_WRITE_TIMEOUT_MS:30000}
+    read-timeout-ms: ${MINIO_READ_TIMEOUT_MS:30000}
+
+integration:
+  internal:
+    dbshield:
+      configuration-service-url: http://configuration-service:8081

@@ -1,4 +1,4 @@
-package db.shield.postgres.worker.dto;
+package db.shield.postgres.worker.dto.integration.event;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;

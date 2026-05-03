@@ -1,6 +1,6 @@
 package db.shield.postgres.worker.event;
 
-import db.shield.postgres.worker.dto.BackupRequestedEvent;
+import db.shield.postgres.worker.dto.integration.event.BackupRequestedEvent;
 import db.shield.postgres.worker.service.PostgresBackupService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,9 +22,9 @@ public class BackupRequestListener {
             groupId = GROUP_ID,
             containerFactory = "errorHandlingKafkaListenerContainerFactory"
     )
-    public void onBackupStarted(BackupRequestedEvent event) {
+    public void onBackupRequested(BackupRequestedEvent event) {
         log.info("Consumed backup request for database: {} with id: {}", event.dbType(), event.databaseId());
-        if (event.dbType().equals(SUPPORTED_DATABASE_TYPE)) {
+        if (SUPPORTED_DATABASE_TYPE.equalsIgnoreCase(event.dbType())) {
             backupService.makeBackup(event);
         } else {
             log.info("Skipping backup request for database: {} with id: {}", event.dbType(), event.databaseId());
