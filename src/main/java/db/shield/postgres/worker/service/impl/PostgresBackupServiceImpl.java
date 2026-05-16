@@ -9,6 +9,7 @@ import db.shield.postgres.worker.executor.PgDumpExecutor;
 import db.shield.postgres.worker.integration.internal.ConfigurationServiceGateway;
 import db.shield.postgres.worker.kafka.BackupEventProducer;
 import db.shield.postgres.worker.service.BackupJobIdempotencyService;
+import db.shield.postgres.worker.service.BackupProcessingResult;
 import db.shield.postgres.worker.service.BackupStorageService;
 import db.shield.postgres.worker.service.PostgresBackupService;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 @Slf4j
 @Service
@@ -41,10 +43,10 @@ public class PostgresBackupServiceImpl implements PostgresBackupService {
 
     @Override
     @Async("backupTaskExecutor")
-    public void makeBackup(BackupRequestedEvent event) {
+    public CompletableFuture<BackupProcessingResult> makeBackup(BackupRequestedEvent event) {
         if (!backupJobIdempotencyService.tryStart(event.jobId())) {
             log.info("Skipping duplicate backup job execution. jobId={}, databaseId={}", event.jobId(), event.databaseId());
-            return;
+            return CompletableFuture.completedFuture(BackupProcessingResult.ok());
         }
 
         long startedAtMs = System.currentTimeMillis();
@@ -72,6 +74,7 @@ public class PostgresBackupServiceImpl implements PostgresBackupService {
                             durationMs, OffsetDateTime.now()));
             completedSuccessfully = true;
             log.info("Backup job completed. jobId={}, storageLocation={}, fileSize={}, durationMs={}", event.jobId(), storageLocation, fileSize, durationMs);
+            return CompletableFuture.completedFuture(BackupProcessingResult.ok());
         } catch (Exception ex) {
             String errorMessage = buildErrorMessage(ex);
             log.error("Backup job failed. jobId={}, databaseId={}, error={}", event.jobId(), event.databaseId(), errorMessage, ex);
@@ -84,6 +87,7 @@ public class PostgresBackupServiceImpl implements PostgresBackupService {
                             OffsetDateTime.now()
                     )
             );
+            return CompletableFuture.completedFuture(BackupProcessingResult.failure(errorMessage, true));
         } finally {
             cleanupLocalBackup(backupPath, event.jobId(), storageLocation);
             if (completedSuccessfully) {

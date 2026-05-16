@@ -31,7 +31,8 @@ public class KafkaConsumerConfig {
 
         factory.setConcurrency(3);
 
-        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
+        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
+        factory.getContainerProperties().setAsyncAcks(true);
 
         return factory;
     }
