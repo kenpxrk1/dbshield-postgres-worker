@@ -6,8 +6,9 @@ import db.shield.postgres.worker.dto.integration.event.BackupRequestedEvent;
 import db.shield.postgres.worker.dto.integration.event.BackupStartedEvent;
 import db.shield.postgres.worker.dto.integration.response.DatabaseConfigurationResponse;
 import db.shield.postgres.worker.executor.PgDumpExecutor;
-import db.shield.postgres.worker.integration.internal.ConfigurationServiceClient;
+import db.shield.postgres.worker.integration.internal.ConfigurationServiceGateway;
 import db.shield.postgres.worker.kafka.BackupEventProducer;
+import db.shield.postgres.worker.service.BackupJobIdempotencyService;
 import db.shield.postgres.worker.service.BackupStorageService;
 import db.shield.postgres.worker.service.PostgresBackupService;
 import lombok.RequiredArgsConstructor;
@@ -26,10 +27,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PostgresBackupServiceImpl implements PostgresBackupService {
 
-    private final ConfigurationServiceClient configurationServiceClient;
+    private final ConfigurationServiceGateway configurationServiceGateway;
     private final BackupEventProducer backupEventProducer;
     private final PgDumpExecutor pgDumpExecutor;
     private final BackupStorageService backupStorageService;
+    private final BackupJobIdempotencyService backupJobIdempotencyService;
 
     @Value("${backup.dir:/tmp/dbshield/backups}")
     private String backupDir;
@@ -40,29 +42,22 @@ public class PostgresBackupServiceImpl implements PostgresBackupService {
     @Override
     @Async("backupTaskExecutor")
     public void makeBackup(BackupRequestedEvent event) {
+        if (!backupJobIdempotencyService.tryStart(event.jobId())) {
+            log.info("Skipping duplicate backup job execution. jobId={}, databaseId={}", event.jobId(), event.databaseId());
+            return;
+        }
+
         long startedAtMs = System.currentTimeMillis();
         Path backupPath = resolveBackupPath(event.jobId());
         String storageLocation = null;
-
-        log.info(
-                "Starting backup job. jobId={}, databaseId={}, filePath={}",
-                event.jobId(),
-                event.databaseId(),
-                backupPath
-        );
+        boolean completedSuccessfully = false;
 
         try {
+            log.info("Starting backup job. jobId={}, databaseId={}", event.jobId(), event.databaseId());
             backupEventProducer.sendStarted(new BackupStartedEvent(event.jobId(), workerId, OffsetDateTime.now()));
 
-            DatabaseConfigurationResponse dbConfig = configurationServiceClient.getById(event.databaseId());
-            log.info(
-                    "Configuration received. jobId={}, host={}, port={}, databaseName={}, username={}",
-                    event.jobId(),
-                    dbConfig.host(),
-                    dbConfig.port(),
-                    dbConfig.databaseName(),
-                    dbConfig.username()
-            );
+            DatabaseConfigurationResponse dbConfig = configurationServiceGateway.getByIdWithRetry(event.databaseId());
+            log.info("Configuration received. jobId={}, databaseId={}, host={}, port={}", event.jobId(), event.databaseId(), dbConfig.host(), dbConfig.port());
 
             String decryptedPassword = decryptPassword(dbConfig.encryptedPassword());
             pgDumpExecutor.execute(dbConfig, decryptedPassword, backupPath);
@@ -73,34 +68,13 @@ public class PostgresBackupServiceImpl implements PostgresBackupService {
 
             long durationMs = System.currentTimeMillis() - startedAtMs;
 
-            backupEventProducer.sendCompleted(
-                    new BackupCompletedEvent(
-                            event.jobId(),
-                            storageLocation,
-                            fileSize,
-                            durationMs,
-                            OffsetDateTime.now()
-                    )
-            );
-
-            log.info(
-                    "Backup completed successfully. jobId={}, localFilePath={}, storageLocation={}, fileSize={}, durationMs={}",
-                    event.jobId(),
-                    backupPath,
-                    storageLocation,
-                    fileSize,
-                    durationMs
-            );
+            backupEventProducer.sendCompleted(new BackupCompletedEvent(event.jobId(), storageLocation, fileSize,
+                            durationMs, OffsetDateTime.now()));
+            completedSuccessfully = true;
+            log.info("Backup job completed. jobId={}, storageLocation={}, fileSize={}, durationMs={}", event.jobId(), storageLocation, fileSize, durationMs);
         } catch (Exception ex) {
             String errorMessage = buildErrorMessage(ex);
-            log.error(
-                    "Backup failed. jobId={}, databaseId={}, filePath={}, error={}",
-                    event.jobId(),
-                    event.databaseId(),
-                    backupPath,
-                    errorMessage,
-                    ex
-            );
+            log.error("Backup job failed. jobId={}, databaseId={}, error={}", event.jobId(), event.databaseId(), errorMessage, ex);
 
             backupEventProducer.sendFailed(
                     new BackupFailedEvent(
@@ -112,6 +86,11 @@ public class PostgresBackupServiceImpl implements PostgresBackupService {
             );
         } finally {
             cleanupLocalBackup(backupPath, event.jobId(), storageLocation);
+            if (completedSuccessfully) {
+                backupJobIdempotencyService.markCompleted(event.jobId());
+            } else {
+                backupJobIdempotencyService.clear(event.jobId());
+            }
         }
     }
 

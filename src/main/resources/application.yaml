@@ -35,6 +35,14 @@ spring:
       concurrency: 6
       no-poll-threshold: 300000
 
+  cloud:
+    openfeign:
+      client:
+        config:
+          configuration-service:
+            connectTimeout: 2000
+            readTimeout: 5000
+
 backup:
   dir: /tmp/dbshield/backups
   storage:
@@ -52,3 +60,8 @@ integration:
   internal:
     dbshield:
       configuration-service-url: http://configuration-service:8081
+      configuration-service:
+        http:
+          max-attempts: 5
+          initial-backoff-ms: 500
+          max-backoff-ms: 4000
